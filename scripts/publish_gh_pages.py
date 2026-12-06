@@ -1,18 +1,32 @@
+"""개발일지 GitHub Pages 빌드/발행.
+
+사용법:
+    python3 scripts/publish_gh_pages.py drafts/2026-12-15.md  # 검토 끝난 초안 발행
+    python3 scripts/publish_gh_pages.py --build-only          # 사이트만 다시 빌드 (푸시 X, 미리보기용)
+    python3 scripts/publish_gh_pages.py --rebuild             # 기존 글 수정 후 재빌드 + 푸시
+
+초안 발행 시: drafts/ → YYYY-MM/ 이동, last_published.json 기준점 갱신, 빌드, 커밋, 푸시.
+"""
+import datetime
 import glob
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import markdown
 
-WORKDIR = "/Users/mac/Documents/Orca/개발일지"
+WORKDIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE_PATH = os.path.join(WORKDIR, "last_published.json")
+COVERS_RE = re.compile(r"<!--\s*covers:(.*?)-->\s*", re.S)
 DOCS_DIR = os.path.join(WORKDIR, "docs")
 ASSETS_DIR = os.path.join(DOCS_DIR, "assets")
 
 
 def parse_post(md_path: str) -> dict:
     with open(md_path, "r", encoding="utf-8") as f:
-        raw = f.read().strip()
+        raw = COVERS_RE.sub("", f.read()).strip()
 
     filename = os.path.basename(md_path)
     date_slug = filename.replace(".md", "")
@@ -226,17 +240,62 @@ render();
     print(f"✅ 사이트 빌드 완료: {len(posts)}개 포스트 -> docs/index.html")
 
 
-def git_push():
-    subprocess.run(["git", "-C", WORKDIR, "add", "."], check=True)
-    status = subprocess.check_output(["git", "-C", WORKDIR, "status", "--porcelain"], encoding="utf-8").strip()
-    if not status:
+def publish_draft(draft_path: str) -> str:
+    """초안을 YYYY-MM/ 로 옮기고 기준점(last_published.json)을 갱신. 이동된 경로 반환."""
+    draft_path = os.path.abspath(draft_path)
+    if not os.path.exists(draft_path):
+        sys.exit(f"❌ 초안 없음: {draft_path}")
+    with open(draft_path, "r", encoding="utf-8") as f:
+        text = f.read()
+    m = COVERS_RE.search(text)
+    if not m:
+        sys.exit("❌ 초안에 <!-- covers: ... --> 기준점이 없음. scripts/new_draft.py로 만든 초안인지 확인")
+    covers = dict(pair.split("=", 1) for pair in m.group(1).split())
+    if "<!-- EN -->" not in text:
+        sys.exit("❌ 영어 버전(<!-- EN --> 구분자)이 없음")
+
+    date_slug = os.path.basename(draft_path).replace(".md", "")
+    datetime.date.fromisoformat(date_slug)  # 파일명 형식 검증
+    dest_dir = os.path.join(WORKDIR, date_slug[:7])
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, f"{date_slug}.md")
+    if os.path.exists(dest):
+        sys.exit(f"❌ 이미 발행된 파일 있음: {dest}")
+    shutil.move(draft_path, dest)
+
+    state = {"published_at": date_slug, "post": os.path.relpath(dest, WORKDIR), "repos": covers}
+    with open(STATE_PATH, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print(f"📦 초안 발행 처리: {os.path.relpath(dest, WORKDIR)} (기준점 갱신)")
+    return dest
+
+
+def git_push(message: str):
+    # 발행 대상만 커밋 (git add . 금지: 초안/임시 파일 유출 방지)
+    paths = ["docs", "README.md", ".gitignore", "scripts"] + sorted(glob.glob(os.path.join(WORKDIR, "20??-??")))
+    if os.path.exists(STATE_PATH):
+        paths.append(STATE_PATH)
+    subprocess.run(["git", "-C", WORKDIR, "add", "-A", "--", *paths], check=True)
+    staged = subprocess.run(["git", "-C", WORKDIR, "diff", "--cached", "--quiet"])
+    if staged.returncode == 0:
         print("변경사항이 없어 푸시를 건너뜁니다.")
         return
-    subprocess.run(["git", "-C", WORKDIR, "commit", "-m", "Update devlog"], check=True)
+    subprocess.run(["git", "-C", WORKDIR, "commit", "-m", message], check=True)
     subprocess.run(["git", "-C", WORKDIR, "push", "-u", "origin", "main"], check=True)
     print("🚀 GitHub Pages 푸시 완료: https://korwoodelf.github.io/plena-devlog/")
 
 
 if __name__ == "__main__":
-    build_site()
-    git_push()
+    args = sys.argv[1:]
+    if args == ["--build-only"]:
+        build_site()
+    elif args == ["--rebuild"]:
+        build_site()
+        git_push("Rebuild devlog")
+    elif len(args) == 1 and not args[0].startswith("--"):
+        dest = publish_draft(args[0])
+        build_site()
+        git_push(f"Publish devlog {os.path.basename(dest).replace('.md', '')}")
+    else:
+        sys.exit(__doc__)

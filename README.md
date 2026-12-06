@@ -73,7 +73,7 @@
 ---
 
 ## ⏰ 작성 → 검토 → 발행 워크플로우
-초안 작성(에이전트)과 발행(사람)을 분리. **에이전트는 발행 스크립트를 실행하지 않음.**
+초안 작성(에이전트)과 발행 승인(사람)을 분리. **에이전트는 사용자의 명시적 승인 전까지 발행 스크립트를 실행하지 않음.**
 
 1. **초안 작성 (자동, Orca Automations 매주 화요일 17:00 KST)**
    1. `python3 scripts/new_draft.py --log-only`로 지난 발행 이후 커밋 목록 확인
@@ -82,7 +82,8 @@
    3. **스킵 판단**: 공유할 가치가 있는 진척이 부족하면 초안을 만들지 않고 종료
    4. **작성 판단**: `python3 scripts/new_draft.py`로 `drafts/YYYY-MM-DD.md` 생성 후 템플릿 채우기
 2. **검토 (사람)**: `drafts/` 초안을 직접 읽고 수정. 미리보기가 필요하면 `python3 scripts/publish_gh_pages.py --build-only` (단, `docs/`에는 발행된 글만 반영됨)
-3. **발행 (사람)**:
+3. **발행 (승인 시 에이전트 또는 사람 실행)**:
+   - 대화에서 사용자가 `던`, `Done`, `고`, `Go` 중 하나만 입력하면 검토 완료로 보고 에이전트가 해당 초안을 즉시 발행 실행
    ```bash
    python3 scripts/publish_gh_pages.py drafts/YYYY-MM-DD.md
    ```
